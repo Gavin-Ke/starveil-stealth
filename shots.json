@@ -1,0 +1,6 @@
+[
+  { "name": "shot1.png", "query": "?shot=1" },
+  { "name": "shot2.png", "query": "?shot=2" },
+  { "name": "shot3.png", "query": "?shot=3" },
+  { "name": "shot4.png", "query": "?shot=4" }
+]

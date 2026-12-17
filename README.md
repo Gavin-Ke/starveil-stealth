@@ -53,8 +53,13 @@ guards pathfind (BFS) when investigating, chasing, or returning to patrol.
   synthesised WebAudio sound effects, deterministic starfield).
 - Logical resolution 1200×720, scales to the window; keyboard + mouse.
 - Screenshot staging for captures: append `?shot=1` … `?shot=4`
-  (see `screenshots/README.md`).
+  (see `SCREENSHOTS.md`).
 
 ## License
 
 MIT — see `LICENSE`. All art, names, levels and code are original.
+
+
+## make.fun entry
+
+This repository uses the make.fun program/v1 kit. `main.ts` copies `game/` and `screenshots/` and writes `dossier.json`; `vendor/makefun-game.ts` is the kit's unchanged vendored library. Run `MAKEFUN_OUTPUT_DIR=out node main.ts` to build the submission output.
