@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starveil — a tiny stealth game</title>
+<style>
+  html,body{margin:0;min-height:100%;background:#070816;color:#e8e6ff;font-family:Georgia,'Times New Roman',serif}
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;background:radial-gradient(1000px 600px at 50% 20%,#1b1d4d 0%,#070816 62%)}
+  canvas{display:block;width:min(1200px,100vw);height:auto;aspect-ratio:1200/720;box-shadow:0 24px 80px rgba(0,0,0,.65),0 0 0 1px #34346e;border-radius:10px;background:#10122e}
+</style>
+</head>
+<body>
+<canvas id="game" width="1200" height="720" aria-label="Starveil stealth game"></canvas>
+<script>
+'use strict';
+/* ============================================================
+   STARVEIL — an original star-magic stealth game
+   One static file. No network, no assets, no build step.
+   Steal the star shards, learn the patrols, slip through
+   the portal. Grass hides you, shadow softens you, noise
+   betrays you, and a thrown pebble can save you.
+   ============================================================ */
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+const W=1200,H=720,HUD=76,TILE=40,COLS=30,ROWS=15,PLAY_Y=HUD;
+const TAU=Math.PI*2;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const angDiff=(a,b)=>{let d=(a-b)%TAU;if(d>Math.PI)d-=TAU;if(d<-Math.PI)d+=TAU;return d;};
+const tileCenter=(tx,ty)=>({x:tx*TILE+TILE/2,y:PLAY_Y+ty*TILE+TILE/2});
+const hash=(x,y)=>{let n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n);};
+
+/* ---------------- Levels ----------------
+   # crystal wall   , stargrass (hide)   ~ moonshadow (dim)
+   P start          * star shard         E moon portal      */
+const LEVELS=[
+{name:'Level 1 · The Observatory Garden',sub:'Learn the lanterns. Grass is your friend.',
+ pebbles:3,
+ map:[
+'##############################',
+'#P....,,.....#........*......#',
+'#.....,,.....#...............#',
+'#..####......###...####......#',
+'#..#.........#.....#....,,...#',
+'#..#..,,.....#.......#....,,.#',
+'#......,,#####.....####......#',
+'#............................#',
+'#....####....,,......####....#',
+'#....#.......,,......#.......#',
+'#....#...............#...*...#',
+'#....####....#####...####....#',
+'#........,,........,,....E...#',
+'#........,,........,,........#',
+'##############################'],
+ guards:[
+  {path:[[17,2],[25,2],[25,6],[16,6]],speed:64},
+  {path:[[8,10],[16,10],[16,13],[8,13]],speed:58}],
+ cameras:[]},
+{name:'Level 2 · The Clockwork Cloister',sub:'Cameras sweep. Pebbles lie beautifully.',
+ pebbles:4,
+ map:[
+'##############################',
+'#P....#......,,....#.....*...#',
+'#.....#......,,....#.........#',
+'#..####..########..####..##..#',
+'#........#......#........#...#',
+'#,~~~~...#..,,..#..~~~~..#...#',
+'#,~~~~...#..,,..###~~~~###...#',
+'#........#......#........#...#',
+'#..####..###..#####..####....#',
+'#..#........,,.....#....,,...#',
+'#..#..*.....,,.....#....,,...#',
+'#..####....#####...####..##..#',
+'#......#.........#......#E...#',
+'#......#....,,...#......#....#',
+'##############################'],
+ guards:[
+  {path:[[10,2],[15,2]],speed:70},
+  {path:[[21,7],[26,7],[26,12],[21,12]],speed:74},
+  {path:[[8,9],[12,9],[12,12],[8,12]],speed:62}],
+ cameras:[{x:19,y:1,base:Math.PI/2,sweep:.75,speed:.55},
+          {x:2,y:7,base:0,sweep:.8,speed:.7}]},
+{name:'Level 3 · The Starvault',sub:'Three shards. Three lanterns. No mistakes worth making.',
+ pebbles:5,
+ map:[
+'##############################',
+'#P...,,....#......*....#..*..#',
+'#....,,....#...........#.....#',
+'#..######..###..#####..###...#',
+'#......#.......#.....#.......#',
+'#,~~~~.#..,,...#..,,.#..~~~~,#',
+'#,~~~~.#..,,...#..,,.#..~~~~,#',
+'#......###..#####..###.......#',
+'#..####.....#.........####...#',
+'#..#....,,..#...#..,,....#...#',
+'#..#..*.,,..#...#..,,....#E..#',
+'#..####.....#####.....####...#',
+'#......#..........#..........#',
+'#..,,..#....,,....#....,,....#',
+'##############################'],
+ guards:[
+  {path:[[13,2],[20,2]],speed:78},
+  {path:[[24,7],[27,7],[27,12],[22,12]],speed:82},
+  {path:[[8,12],[11,12],[11,9],[8,9]],speed:72},
+  {path:[[19,8],[21,8],[21,11],[19,11]],speed:76}],
+ cameras:[{x:15,y:7,base:-Math.PI/2,sweep:.9,speed:.8},
+          {x:28,y:4,base:Math.PI,sweep:.65,speed:.6},
+          {x:1,y:7,base:0,sweep:.7,speed:.9}]}
+];
+
+/* ---------------- State ---------------- */
+let state='title';           // title | playing | paused | caught | complete | campaign
+let levelIndex=0, level=null, walls=[], grass=new Set(), shadow=new Set();
+let player=null, guards=[], cameras=[], shards=[], exit=null, pebbles=[];
+let pebbleCount=0, alarms=0, levelTime=0, totalTime=0, totalAlarms=0, score=0;
+let alertTimer=0, shake=0, banner='', bannerT=0, particles=[], ripples=[], floaters=[];
+let keys={}, mouse={x:W/2,y:H/2,down:false}, buttons=[], lastTs=0, elapsed=0, muted=false;
+let unlocked=1,best=0;
+try{unlocked=+localStorage.getItem('starveil-unlocked')||1;best=+localStorage.getItem('starveil-best')||0;}catch(e){}
+
+/* ---------------- Audio (synthesised, optional) ---------------- */
+let AC=null;
+function audio(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==='suspended')AC.resume();}
+function tone(f,d=.12,type='sine',g=.05,slide=0){if(muted||!AC)return;const t=AC.currentTime,o=AC.createOscillator(),v=AC.createGain();
+ o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
+ v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(AC.destination);o.start(t);o.stop(t+d);}
+const sfx={step:()=>tone(180+Math.random()*40,.05,'triangle',.012),pebble:()=>{tone(720,.08,'sine',.04,-350);setTimeout(()=>tone(1180,.1,'sine',.03),70);},
+ shard:()=>{[880,1174,1568].forEach((f,i)=>setTimeout(()=>tone(f,.22,'sine',.045),i*80));},
+ alarm:()=>{tone(392,.28,'sawtooth',.05,220);setTimeout(()=>tone(392,.28,'sawtooth',.045,220),180);},
+ caught:()=>tone(220,.6,'sawtooth',.06,-140),win:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.35,'triangle',.05),i*120));}};
+
+/* ---------------- Grid / pathfinding ---------------- */
+const key=(x,y)=>x+','+y;
+function tileAtPx(x,y){return{x:Math.floor(x/TILE),y:Math.floor((y-PLAY_Y)/TILE)};}
+function isWall(tx,ty){return tx<0||ty<0||tx>=COLS||ty>=ROWS||level.map[ty][tx]==='#';}
+function solidPx(x,y){const t=tileAtPx(x,y);return isWall(t.x,t.y);}
+function lineOfSight(a,b){const d=dist(a,b),n=Math.max(1,Math.ceil(d/7));
+ for(let i=1;i<n;i++){const t=i/n;if(solidPx(lerp(a.x,b.x,t),lerp(a.y,b.y,t)))return false;}return true;}
+function findPath(from,to){
+ const s=tileAtPx(from.x,from.y);let g=tileAtPx(to.x,to.y);
+ if(isWall(g.x,g.y)){let bestD=1e9;for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)
+   if(!isWall(x,y)){const d=(x-g.x)**2+(y-g.y)**2;if(d<bestD){bestD=d;g={x,y};}}}
+ const q=[s],prev=new Map([[key(s.x,s.y),null]]);
+ while(q.length){const c=q.shift();if(c.x===g.x&&c.y===g.y)break;
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const n={x:c.x+dx,y:c.y+dy},k=key(n.x,n.y);
+   if(!isWall(n.x,n.y)&&!prev.has(k)){prev.set(k,c);q.push(n);}}}
+ if(!prev.has(key(g.x,g.y)))return[];
+ const tiles=[];let c=g;while(c){tiles.push(c);c=prev.get(key(c.x,c.y));}tiles.reverse();
+ const pts=tiles.map(t=>tileCenter(t.x,t.y));pts.push({x:to.x,y:to.y});
+ // Smooth: skip points we can walk straight to.
+ const out=[];let anchor=from;
+ for(let i=0;i<pts.length;i++){if(i===pts.length-1||!lineOfSight(anchor,pts[i+1])){out.push(pts[i]);anchor=pts[i];}}
+ return out;}
+function moveCircle(e,dx,dy,r){
+ if(!solidPx(e.x+dx+Math.sign(dx)*r,e.y-r*.7)&&!solidPx(e.x+dx+Math.sign(dx)*r,e.y+r*.7)&&!solidPx(e.x+dx+Math.sign(dx)*r,e.y))e.x+=dx;
+ if(!solidPx(e.x-r*.7,e.y+dy+Math.sign(dy)*r)&&!solidPx(e.x+r*.7,e.y+dy+Math.sign(dy)*r)&&!solidPx(e.x,e.y+dy+Math.sign(dy)*r))e.y+=dy;}
+
+/* ---------------- Level setup ---------------- */
+function loadLevel(i){
+ levelIndex=i;level=LEVELS[i];walls=[];grass=new Set();shadow=new Set();shards=[];pebbles=[];particles=[];ripples=[];floaters=[];
+ let start=tileCenter(1,1);
+ level.map.forEach((row,y)=>{[...row].forEach((c,x)=>{
+  if(c==='#')walls.push({x,y}); if(c===',')grass.add(key(x,y)); if(c==='~')shadow.add(key(x,y));
+  if(c==='P')start=tileCenter(x,y); if(c==='*')shards.push({...tileCenter(x,y),got:false,phase:hash(x,y)*TAU});
+  if(c==='E')exit=tileCenter(x,y);});});
+ player={x:start.x,y:start.y,r:13,angle:0,face:1,moving:false,sneak:false,dash:0,dashCd:0,stepT:0,trail:[]};
+ guards=level.guards.map(g=>{const p=tileCenter(g.path[0][0],g.path[0][1]);
+  return{x:p.x,y:p.y,r:14,angle:0,path:g.path,wp:1,speed:g.speed,state:'patrol',detect:0,
+   route:[],target:null,wait:0,lookBase:0,repath:0,noiseCd:0,lastSeen:null,investigated:false};});
+ cameras=level.cameras.map(c=>({...tileCenter(c.x,c.y),base:c.base,sweep:c.sweep,speed:c.speed,angle:c.base,detect:0,cool:0,phase:Math.random()*TAU}));
+ pebbleCount=level.pebbles;alarms=0;levelTime=0;alertTimer=0;shake=0;
+ banner=level.name+' — '+level.sub;bannerT=3.4;
+}
+function startGame(i){if(i===0){totalTime=0;totalAlarms=0;score=0;}loadLevel(i);state='playing';audio();}
+function tileKind(e){const t=tileAtPx(e.x,e.y),k=key(t.x,t.y);
+ return grass.has(k)?'grass':shadow.has(k)?'shadow':'open';}
+
+/* ---------------- Perception ---------------- */
+function canSee(observer,range,fov){
+ const d=dist(observer,player);let r=range;
+ const kind=tileKind(player);
+ if(kind==='grass'&&player.dash<=0)r*=.62; if(kind==='shadow')r*=.82; if(player.sneak)r*=.88;
+ if(d>r)return 0;
+ if(d>34&&Math.abs(angDiff(Math.atan2(player.y-observer.y,player.x-observer.x),observer.angle))>fov/2)return 0;
+ if(!lineOfSight(observer,player))return 0;
+ let rate=lerp(1.75,.5,d/r);
+ if(kind==='grass')rate*=.32; if(kind==='shadow')rate*=.55;
+ if(player.sneak)rate*=.62; if(player.dash>0)rate*=1.6; if(!player.moving)rate*=.75;
+ return rate;}
+function raiseAlarm(x,y,why){alarms++;totalAlarms++;alertTimer=6;shake=Math.max(shake,7);sfx.alarm();
+ floaters.push({x,y,text:'ALARM! '+why,t:1.6,color:'#ff7d8a'});burst(x,y,'#ff7d8a',18);}
+function burst(x,y,color,n=12){for(let i=0;i<n;i++){const a=Math.random()*TAU,s=25+Math.random()*85;
+ particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:.5+Math.random()*.6,color,r:1.5+Math.random()*2.5});}}
+
+/* ---------------- Guard brain ---------------- */
+function guardGo(g,target){g.target={...target};g.route=findPath(g,target);}
+function guardInvestigate(g,target,urgent=false){
+ if(g.state==='chase'&&!urgent)return;
+ g.state='investigate';g.investigated=false;g.wait=0;guardGo(g,target);}
+function updateGuard(g,dt){
+ g.noiseCd-=dt;g.repath-=dt;
+ const see=canSee(g,196,1.18);
+ if(see>0){g.detect=clamp(g.detect+see*dt,0,1);g.lastSeen={x:player.x,y:player.y};
+  if(g.detect>=1&&g.state!=='chase'){g.state='chase';g.wait=0;raiseAlarm(g.x,g.y-24,'spotted');guardGo(g,player);}
+  else if(g.detect>.48&&g.state==='patrol')guardInvestigate(g,g.lastSeen);
+ }else g.detect=clamp(g.detect-dt*(g.state==='chase'?.12:.38),0,1);
+
+ // Hearing: footsteps carry, walls muffle, grass and sneaking hush them.
+ if(player.moving&&player.noise>0&&g.state!=='chase'&&g.noiseCd<=0){
+  const d=dist(g,player),r=player.noise*(lineOfSight(g,player)?1:.42);
+  if(d<r){g.noiseCd=1.4;g.detect=Math.max(g.detect,.45);guardInvestigate(g,{x:player.x,y:player.y});}}
+
+ let speed=g.speed;
+ if(g.state==='chase'){speed=121;alertTimer=Math.max(alertTimer,2.5);
+  if(see>0&&g.repath<=0){guardGo(g,player);g.repath=.35;}
+  if(see===0&&g.route.length===0){g.state='investigate';g.wait=0;g.investigated=false;
+   if(g.lastSeen)guardGo(g,g.lastSeen);}}
+ if(g.state==='investigate')speed=96;
+
+ if(g.wait>0){g.wait-=dt;g.angle=g.lookBase+Math.sin(elapsed*1.7+g.x)*.75;
+  if(g.wait<=0){if(g.state==='investigate'){g.state='return';
+    let bi=0,bd=1e9;g.path.forEach((p,i)=>{const c=tileCenter(p[0],p[1]),d=dist(g,c);if(d<bd){bd=d;bi=i;}});
+    g.wp=bi;guardGo(g,tileCenter(g.path[bi][0],g.path[bi][1]));}
+   else if(g.state==='patrol'){g.wp=(g.wp+1)%g.path.length;
+    guardGo(g,tileCenter(g.path[g.wp][0],g.path[g.wp][1]));}}
+  return;}
+ if(g.route.length===0){
+  if(g.state==='patrol'){g.wait=1.15;g.lookBase=g.angle;}
+  else if(g.state==='investigate'&&!g.investigated){g.investigated=true;g.wait=1.7;g.lookBase=g.angle;}
+  else if(g.state==='return'){g.state='patrol';g.wait=.5;g.lookBase=g.angle;}
+  return;}
+ const t=g.route[0],d=dist(g,t);
+ if(d<5){g.route.shift();return;}
+ const want=Math.atan2(t.y-g.y,t.x-g.x);
+ g.angle+=clamp(angDiff(want,g.angle),-3.4*dt,3.4*dt);
+ const step=Math.min(d,speed*dt);
+ moveCircle(g,Math.cos(want)*step,Math.sin(want)*step,g.r);
+ if(dist(g,player)<27&&state==='playing'){state='caught';shake=10;sfx.caught();burst(player.x,player.y,'#ffd166',26);}
+}
+function updateCamera(c,dt){
+ c.angle=c.base+Math.sin(elapsed*c.speed+c.phase)*c.sweep;c.cool-=dt;
+ const see=c.cool>0?0:canSee(c,215,.82);
+ if(see>0){c.detect=clamp(c.detect+see*.82*dt,0,1);
+  if(c.detect>=1){c.detect=.25;c.cool=4;raiseAlarm(c.x,c.y+28,'camera');
+   guards.forEach(g=>guardInvestigate(g,{x:player.x,y:player.y},true));}}
+ else c.detect=clamp(c.detect-dt*.3,0,1);}
+
+/* ---------------- Update ---------------- */
+function throwPebble(){
+ if(pebbleCount<=0||state!=='playing')return;
+ const dx=mouse.x-player.x,dy=mouse.y-player.y,d=Math.hypot(dx,dy),max=275;
+ const t={x:player.x+dx/d*Math.min(d,max),y:player.y+dy/d*Math.min(d,max)};
+ if(solidPx(t.x,t.y))return;
+ pebbleCount--;pebbles.push({x:player.x,y:player.y,sx:player.x,sy:player.y,tx:t.x,ty:t.y,t:0});audio();}
+function update(dt){
+ elapsed+=dt;bannerT-=dt;shake=Math.max(0,shake-dt*22);alertTimer=Math.max(0,alertTimer-dt);
+ particles=particles.filter(p=>(p.t-=dt)>0);particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.94;p.vy*=.94;});
+ ripples=ripples.filter(r=>(r.t-=dt)>0);floaters=floaters.filter(f=>(f.t-=dt)>0);
+ if(state==='title'){guards.forEach(g=>{const keep=player;player={...player,x:-999,y:-999,moving:false,noise:0,sneak:false,dash:0};
+   updateGuard(g,dt);player=keep;});return;}
+ if(state!=='playing')return;
+ levelTime+=dt;totalTime+=dt;
+
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+ let dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ const len=Math.hypot(dx,dy);player.moving=len>0;
+ player.sneak=!!(keys.shift);
+ player.dashCd-=dt;
+ if((keys[' ']||keys.space)&&player.dashCd<=0&&player.moving){player.dash=.22;player.dashCd=1.15;tone(520,.16,'triangle',.03,260);}
+ player.dash=Math.max(0,player.dash-dt);
+ const kind=tileKind(player);
+ const speed=player.dash>0?272:player.sneak?84:154;
+ player.noise=!player.moving?0:player.dash>0?132:player.sneak?0:kind==='grass'?34:76;
+ if(player.moving){dx/=len;dy/=len;player.angle=Math.atan2(dy,dx);if(dx)player.face=Math.sign(dx);
+  moveCircle(player,dx*speed*dt,dy*speed*dt,player.r);
+  player.stepT-=dt;if(player.stepT<=0){player.stepT=player.sneak?.42:.27;if(!player.sneak)sfx.step();
+   if(kind==='grass')burst(player.x,player.y+10,'#69d2a0',2);}
+  if(player.dash>0)player.trail.push({x:player.x,y:player.y,t:.3});}
+ player.trail=player.trail.filter(t=>(t.t-=dt)>0);
+
+ pebbles=pebbles.filter(p=>{p.t+=dt/.46;
+  p.x=lerp(p.sx,p.tx,p.t);p.y=lerp(p.sy,p.ty,p.t)-Math.sin(Math.min(1,p.t)*Math.PI)*34;
+  if(p.t>=1){sfx.pebble();ripples.push({x:p.tx,y:p.ty,t:.9,r:150});burst(p.tx,p.ty,'#b8c7ff',8);
+   guards.forEach(g=>{if(dist(g,{x:p.tx,y:p.ty})<155)guardInvestigate(g,{x:p.tx,y:p.ty});});return false;}return true;});
+
+ guards.forEach(g=>updateGuard(g,dt));cameras.forEach(c=>updateCamera(c,dt));
+ shards.forEach(s=>{if(!s.got&&dist(player,s)<28){s.got=true;sfx.shard();burst(s.x,s.y,'#ffd166',24);
+  floaters.push({x:s.x,y:s.y-24,text:'STAR SHARD',t:1.4,color:'#ffd166'});
+  if(shards.every(x=>x.got)){banner='The moon portal is open — slip through!';bannerT=2.6;tone(1046,.4,'sine',.05);}}});
+ if(shards.every(s=>s.got)&&dist(player,exit)<31){
+  const ghost=alarms===0?500:0,gained=1000+ghost+pebbleCount*40-Math.floor(levelTime)*2;
+  score+=Math.max(250,gained);sfx.win();burst(exit.x,exit.y,'#ffe9a8',42);
+  unlocked=Math.max(unlocked,Math.min(3,levelIndex+2));
+  try{localStorage.setItem('starveil-unlocked',unlocked);
+      if(levelIndex===2&&score>best){best=score;localStorage.setItem('starveil-best',best);}}catch(e){}
+  state=levelIndex===2?'campaign':'complete';}
+}
+
+/* ---------------- Drawing ---------------- */
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function text(s,x,y,size=16,color='#e8e6ff',align='left',weight=''){ctx.fillStyle=color;
+ ctx.font=`${weight} ${size}px Georgia,serif`;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(s,x,y);}
+function cone(o,range,fov,color){
+ const pts=[];for(let i=0;i<=30;i++){const a=o.angle-fov/2+fov*i/30;let d=range;
+  for(let s=10;s<range;s+=9){if(solidPx(o.x+Math.cos(a)*s,o.y+Math.sin(a)*s)){d=s;break;}}
+  pts.push({x:o.x+Math.cos(a)*d,y:o.y+Math.sin(a)*d});}
+ const gr=ctx.createRadialGradient(o.x,o.y,8,o.x,o.y,range);
+ gr.addColorStop(0,color.replace('A','.34'));gr.addColorStop(1,color.replace('A','0'));
+ ctx.fillStyle=gr;ctx.beginPath();ctx.moveTo(o.x,o.y);pts.forEach(p=>ctx.lineTo(p.x,p.y));ctx.closePath();ctx.fill();}
+function drawFloor(){
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const px=x*TILE,py=PLAY_Y+y*TILE,c=level.map[y][x];
+  ctx.fillStyle=(x+y)%2?'#171a3d':'#141736';ctx.fillRect(px,py,TILE,TILE);
+  if(hash(x,y)>.72){ctx.fillStyle=`rgba(210,220,255,${.12+hash(y,x)*.25})`;
+   ctx.beginPath();ctx.arc(px+8+hash(x*3,y)*24,py+8+hash(x,y*3)*24,1.2,0,TAU);ctx.fill();}
+  if(c===','){ctx.fillStyle='rgba(31,112,83,.55)';ctx.fillRect(px,py,TILE,TILE);
+   ctx.strokeStyle='#69d2a0';ctx.lineWidth=1.6;
+   for(let i=0;i<7;i++){const gx=px+5+hash(x*9+i,y)*30,gy=py+34-hash(x,y*9+i)*8;
+    ctx.beginPath();ctx.moveTo(gx,gy);ctx.quadraticCurveTo(gx+3,gy-11,gx+7,gy-15-hash(i,x)*7);ctx.stroke();}}
+  if(c==='~'){ctx.fillStyle='rgba(38,55,120,.62)';ctx.fillRect(px,py,TILE,TILE);
+   ctx.fillStyle='rgba(190,210,255,.5)';ctx.beginPath();ctx.arc(px+29,py+11,5,0,TAU);ctx.fill();
+   ctx.fillStyle='#263778';ctx.beginPath();ctx.arc(px+32,py+9,4.4,0,TAU);ctx.fill();}}
+ walls.forEach(({x,y})=>{const px=x*TILE,py=PLAY_Y+y*TILE;
+  const g=ctx.createLinearGradient(px,py,px,py+TILE);g.addColorStop(0,'#4b4f96');g.addColorStop(.55,'#2c2f68');g.addColorStop(1,'#1d1f4a');
+  ctx.fillStyle=g;rr(px+1.5,py+1.5,TILE-3,TILE-3,7);ctx.fill();
+  ctx.strokeStyle='rgba(170,180,255,.35)';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,.16)';rr(px+5,py+4,TILE-10,7,4);ctx.fill();
+  if(hash(x*5,y*7)>.62){ctx.fillStyle='rgba(255,209,102,.75)';
+   ctx.beginPath();ctx.arc(px+12+hash(x,y)*16,py+15+hash(y,x)*12,1.7,0,TAU);ctx.fill();}});}
+function drawPortalAndShards(){
+ const open=shards.every(s=>s.got),pulse=1+Math.sin(elapsed*3)*.07;
+ ctx.save();ctx.translate(exit.x,exit.y);ctx.scale(pulse,pulse);
+ const g=ctx.createRadialGradient(0,0,2,0,0,30);
+ g.addColorStop(0,open?'rgba(255,240,190,.95)':'rgba(120,125,170,.5)');
+ g.addColorStop(.55,open?'rgba(150,130,255,.55)':'rgba(70,75,120,.35)');g.addColorStop(1,'rgba(80,70,180,0)');
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,30,0,TAU);ctx.fill();
+ for(let i=0;i<3;i++){ctx.strokeStyle=open?['#ffd166','#b8a7ff','#8be9fd'][i]:'#666c96';ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.arc(0,0,11+i*6,elapsed*(.8+i*.35),elapsed*(.8+i*.35)+4.2);ctx.stroke();}
+ text(open?'✦':'🔒',0,1,15,open?'#fff3c4':'#aab');ctx.restore();
+ if(open)text('PORTAL OPEN',exit.x,exit.y-38,12,'#ffd166','center','bold');
+ shards.forEach(s=>{if(s.got)return;const bob=Math.sin(elapsed*2.6+s.phase)*4;
+  ctx.save();ctx.translate(s.x,s.y+bob);ctx.rotate(Math.sin(elapsed*2+s.phase)*.25);
+  ctx.shadowColor='#ffd166';ctx.shadowBlur=18;ctx.fillStyle='#ffd166';
+  ctx.beginPath();ctx.moveTo(0,-15);ctx.lineTo(9,0);ctx.lineTo(0,15);ctx.lineTo(-9,0);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#fff3c4';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(5,0);ctx.lineTo(0,9);ctx.lineTo(-5,0);ctx.closePath();ctx.fill();
+  ctx.restore();});}
+function drawGuard(g){
+ const alert=g.state==='chase',sus=g.state==='investigate'||g.detect>.18;
+ cone(g,196,1.18,alert?'rgba(255,80,95,A)':sus?'rgba(255,170,70,A)':'rgba(255,214,120,A)');
+ ctx.save();ctx.translate(g.x,g.y);
+ ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(0,15,15,6,0,0,TAU);ctx.fill();
+ ctx.fillStyle=alert?'#7c2438':'#3d315f';ctx.beginPath();ctx.moveTo(-13,15);ctx.quadraticCurveTo(-15,-8,0,-15);
+ ctx.quadraticCurveTo(15,-8,13,15);ctx.closePath();ctx.fill();
+ ctx.strokeStyle=alert?'#ff8b98':'#9d8cff';ctx.lineWidth=2;ctx.stroke();
+ ctx.fillStyle='#f2c9a0';ctx.beginPath();ctx.arc(0,-8,8,0,TAU);ctx.fill();
+ ctx.fillStyle='#241b45';ctx.beginPath();ctx.arc(0,-11,9,Math.PI,TAU);ctx.fill();
+ const lx=Math.cos(g.angle)*17,ly=Math.sin(g.angle)*17;
+ ctx.strokeStyle='#c9a86a';ctx.beginPath();ctx.moveTo(8,4);ctx.lineTo(lx,ly);ctx.stroke();
+ ctx.shadowColor='#ffd166';ctx.shadowBlur=16;ctx.fillStyle='#ffe29a';
+ ctx.beginPath();ctx.arc(lx,ly,5.5,0,TAU);ctx.fill();ctx.shadowBlur=0;
+ ctx.restore();
+ if(g.detect>.02){ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=4;
+  ctx.beginPath();ctx.arc(g.x,g.y-27,10,-Math.PI/2,-Math.PI/2+TAU);ctx.stroke();
+  ctx.strokeStyle=g.detect>.7?'#ff5964':'#ffb454';
+  ctx.beginPath();ctx.arc(g.x,g.y-27,10,-Math.PI/2,-Math.PI/2+TAU*g.detect);ctx.stroke();}
+ if(alert||sus)text(alert?'!':'?',g.x,g.y-43,22,alert?'#ff5964':'#ffb454','center','bold');}
+function drawCamera(c){
+ cone(c,215,.82,c.detect>.4?'rgba(255,90,160,A)':'rgba(190,140,255,A)');
+ ctx.save();ctx.translate(c.x,c.y);ctx.rotate(c.angle);
+ ctx.fillStyle='#2b2452';rr(-13,-9,26,18,5);ctx.fill();ctx.strokeStyle='#b8a7ff';ctx.stroke();
+ ctx.fillStyle=c.detect>.4?'#ff5964':'#8be9fd';ctx.beginPath();ctx.arc(9,0,5,0,TAU);ctx.fill();ctx.restore();
+ if(c.detect>.02)text('◉',c.x,c.y-24,15,c.detect>.7?'#ff5964':'#ffb454','center','bold');}
+function drawPlayer(){
+ player.trail.forEach(t=>{ctx.fillStyle=`rgba(139,233,253,${t.t})`;
+  ctx.beginPath();ctx.arc(t.x,t.y,12,0,TAU);ctx.fill();});
+ if(player.moving&&player.noise>0){ctx.strokeStyle='rgba(184,199,255,.28)';ctx.lineWidth=1.5;
+  ctx.setLineDash([5,7]);ctx.beginPath();ctx.arc(player.x,player.y,player.noise,0,TAU);ctx.stroke();ctx.setLineDash([]);}
+ const bob=player.moving?Math.sin(elapsed*11)*2:Math.sin(elapsed*2.4)*1.2;
+ const squash=player.sneak?.82:1;
+ ctx.save();ctx.translate(player.x,player.y+bob*.35);ctx.scale(player.face,squash);
+ ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();ctx.ellipse(0,16,15,6,0,0,TAU);ctx.fill();
+ const g=ctx.createLinearGradient(0,-18,0,18);g.addColorStop(0,'#3556a8');g.addColorStop(1,'#17265e');
+ ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-14,16);ctx.quadraticCurveTo(-16,-6,0,-13);
+ ctx.quadraticCurveTo(16,-6,14,16);ctx.quadraticCurveTo(0,10,-14,16);ctx.fill();
+ ctx.strokeStyle='#8be9fd';ctx.lineWidth=1.8;ctx.stroke();
+ ctx.fillStyle='#ffe0bd';ctx.beginPath();ctx.arc(2,-9,8,0,TAU);ctx.fill();
+ ctx.fillStyle='#8fd3ff';ctx.beginPath();ctx.arc(-3,-5,5,0,TAU);ctx.arc(-7,2,4.4,0,TAU);ctx.fill(); // pale-blue hair
+ ctx.fillStyle='#1d2a6e';ctx.beginPath();ctx.moveTo(-13,-13);ctx.quadraticCurveTo(0,-34,15,-24);
+ ctx.quadraticCurveTo(20,-13,12,-11);ctx.quadraticCurveTo(0,-16,-13,-13);ctx.fill(); // starry hat
+ ctx.strokeStyle='#ffd166';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-12,-12);ctx.quadraticCurveTo(0,-16,13,-11);ctx.stroke();
+ ctx.fillStyle='#ffd166';text('★',7,-23,11,'#ffd166','center');
+ ctx.fillStyle='#ff8fab';rr(-6,-3,15,5,3);ctx.fill(); // scarf
+ ctx.restore();
+ if(tileKind(player)==='grass')text('hidden',player.x,player.y-34,11,'#8ff0bd','center','bold');
+ else if(tileKind(player)==='shadow')text('dim',player.x,player.y-34,11,'#b8c7ff','center','bold');}
+function drawHUD(){
+ const g=ctx.createLinearGradient(0,0,0,HUD);g.addColorStop(0,'#20224f');g.addColorStop(1,'#12142f');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,HUD);
+ ctx.fillStyle=alertTimer>0?'#ff5964':'#ffd166';ctx.fillRect(0,HUD-3,W,3);
+ text('✦ STARVEIL',24,26,24,'#fff3c4','left','bold');
+ text(level.name,24,55,14,'#b8c7ff');
+ const got=shards.filter(s=>s.got).length;
+ text(`◆ Shards ${got}/${shards.length}`,390,28,18,'#ffd166','left','bold');
+ text(`● Pebbles ${pebbleCount}  (click to throw)`,390,56,14,'#b8c7ff');
+ text(`⚠ Alarms ${alarms}`,650,28,18,alarms?'#ff8b98':'#cfd6ff','left','bold');
+ const mm=String(Math.floor(levelTime/60)).padStart(2,'0'),ss=String(Math.floor(levelTime%60)).padStart(2,'0');
+ text(`◷ ${mm}:${ss}   Score ${score}`,650,56,14,'#b8c7ff');
+ const danger=Math.max(0,...guards.map(x=>x.detect),...cameras.map(x=>x.detect));
+ text(alertTimer>0?'👁 ALERT!':danger>.45?'👁 Suspicious':danger>.05?'👁 Seen…':'👁 Unseen',930,26,18,
+      alertTimer>0?'#ff5964':danger>.05?'#ffb454':'#8ff0bd','left','bold');
+ ctx.fillStyle='rgba(255,255,255,.16)';rr(930,44,220,12,6);ctx.fill();
+ ctx.fillStyle=danger>.7?'#ff5964':'#ffb454';if(danger>0){rr(930,44,220*danger,12,6);ctx.fill();}
+ ctx.fillStyle='#0d0f28';ctx.fillRect(0,H-44,W,44);
+ text('WASD / Arrows move · Shift sneak (silent) · Space dash · Mouse click throw pebble · P pause · R restart · M mute',
+      W/2,H-22,14,'#9aa7e8','center');
+ if(bannerT>0&&state==='playing'){ctx.fillStyle='rgba(10,12,36,.78)';rr(240,HUD+14,720,42,12);ctx.fill();
+  ctx.strokeStyle='#ffd166';ctx.stroke();text(banner,W/2,HUD+35,16,'#fff3c4','center','bold');}}
+function button(label,x,y,w,h,action,primary=false){
+ buttons.push({x,y,w,h,action});
+ const hover=mouse.x>=x&&mouse.x<=x+w&&mouse.y>=y&&mouse.y<=y+h;
+ ctx.fillStyle=primary?(hover?'#ffd166':'#e9b949'):(hover?'#34346e':'#232452');
+ rr(x,y,w,h,12);ctx.fill();ctx.strokeStyle=primary?'#fff3c4':'#8be9fd';ctx.lineWidth=1.6;ctx.stroke();
+ text(label,x+w/2,y+h/2,17,primary?'#241b45':'#e8e6ff','center','bold');}
+function panel(title,lines){
+ ctx.fillStyle='rgba(5,6,24,.66)';ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='rgba(18,20,52,.94)';rr(310,150,580,400,22);ctx.fill();
+ ctx.strokeStyle='#ffd166';ctx.lineWidth=2;ctx.stroke();
+ text(title,W/2,205,42,'#fff3c4','center','bold');
+ lines.forEach((l,i)=>text(l,W/2,258+i*31,17,'#dfe5ff','center'));}
+function drawMenus(){
+ buttons=[];
+ if(state==='title'){
+  ctx.fillStyle='rgba(5,6,24,.58)';ctx.fillRect(0,0,W,H);
+  text('✦ STARVEIL ✦',W/2,150,64,'#fff3c4','center','bold');
+  text('Steal the star shards. Learn the lantern patrols. Vanish through the moon portal.',W/2,202,19,'#dfe5ff','center');
+  text('Grass hides you · shadow dims you · footsteps betray you · pebbles lie for you',W/2,234,16,'#8be9fd','center');
+  button('▶  Begin the heist',470,278,260,54,()=>startGame(0),true);
+  for(let i=0;i<3;i++){const can=i<unlocked;
+   button(can?`Level ${i+1}`:`🔒 Level ${i+1}`,405+i*140,352,120,42,()=>{if(can)startGame(i);});}
+  text('WASD move · Shift sneak · Space dash · Click: throw a pebble',W/2,438,16,'#b8c7ff','center');
+  text('A guard who touches you ends the night. Alarms cost your Ghost bonus.',W/2,468,15,'#9aa7e8','center');
+  if(best)text('Best campaign score: '+best,W/2,502,15,'#ffd166','center','bold');}
+ if(state==='paused'){panel('Paused',['The lanterns wait. So can you.']);
+  button('Resume',500,360,200,50,()=>state='playing',true);
+  button('Restart level',500,426,200,46,()=>startGame(levelIndex));}
+ if(state==='caught'){panel('Caught!',['A lantern found your face.','The stars keep their secrets — this time.',
+   `Alarms this level: ${alarms} · Time: ${Math.floor(levelTime)}s`]);
+  button('↻ Try again (R)',470,392,260,54,()=>startGame(levelIndex),true);}
+ if(state==='complete'){panel('Vanished cleanly ✦',[level.name+' complete.',
+   alarms===0?'GHOST — never truly seen. +500':'Alarms raised: '+alarms,
+   'Score so far: '+score]);
+  button('Next level ▶',470,392,260,54,()=>startGame(levelIndex+1),true);}
+ if(state==='campaign'){const rank=totalAlarms===0?'S · Ghost of the Starvault':totalAlarms<=3?'A · Moonlit thief':'B · Lucky shadow';
+  panel('The Starvault is empty ✦',['All three shards are yours.',rank,
+   `Total time ${Math.floor(totalTime)}s · Alarms ${totalAlarms} · Score ${score}`]);
+  button('↻ Play again',470,392,260,54,()=>startGame(0),true);}
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);ctx.save();
+ if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ drawFloor();drawPortalAndShards();
+ ripples.forEach(r=>{ctx.strokeStyle=`rgba(184,199,255,${r.t*.7})`;ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(r.x,r.y,r.r*(1-r.t/.9),0,TAU);ctx.stroke();});
+ cameras.forEach(drawCamera);guards.forEach(drawGuard);drawPlayer();
+ pebbles.forEach(p=>{ctx.fillStyle='#dfe5ff';ctx.beginPath();ctx.arc(p.x,p.y,5,0,TAU);ctx.fill();
+  ctx.strokeStyle='rgba(255,209,102,.8)';ctx.beginPath();ctx.arc(p.tx,p.ty,9,0,TAU);ctx.stroke();});
+ particles.forEach(p=>{ctx.globalAlpha=clamp(p.t,0,1);ctx.fillStyle=p.color;
+  ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,TAU);ctx.fill();ctx.globalAlpha=1;});
+ floaters.forEach(f=>text(f.text,f.x,f.y-(1.6-f.t)*24,16,f.color,'center','bold'));
+ // Aim marker: where a pebble would land.
+ if(state==='playing'&&pebbleCount>0){const dx=mouse.x-player.x,dy=mouse.y-player.y,d=Math.hypot(dx,dy)||1;
+  const ax=player.x+dx/d*Math.min(d,275),ay=player.y+dy/d*Math.min(d,275);
+  ctx.strokeStyle='rgba(255,209,102,.65)';ctx.setLineDash([4,6]);
+  ctx.beginPath();ctx.moveTo(player.x,player.y-8);ctx.lineTo(ax,ay);ctx.stroke();ctx.setLineDash([]);
+  ctx.beginPath();ctx.arc(ax,ay,8,0,TAU);ctx.stroke();}
+ const vg=ctx.createRadialGradient(W/2,H/2,330,W/2,H/2,760);
+ vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(2,2,14,.5)');
+ ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);ctx.restore();
+ drawHUD();drawMenus();
+}
+function frame(ts){const dt=Math.min(.033,(ts-lastTs)/1000||.016);lastTs=ts;update(dt);draw();requestAnimationFrame(frame);}
+
+/* ---------------- Input ---------------- */
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();keys[k]=true;audio();
+ if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+ if(k==='m')muted=!muted;
+ if(k==='p'||k==='escape'){if(state==='playing')state='paused';else if(state==='paused')state='playing';}
+ if(k==='r'&&(state==='playing'||state==='caught'||state==='paused'))startGame(levelIndex);
+ if((k==='enter'||k===' ')&&state==='title')startGame(0);
+ else if(k==='enter'&&state==='complete')startGame(levelIndex+1);
+ else if(k==='enter'&&state==='campaign')startGame(0);
+ if(state==='title'&&['1','2','3'].includes(k)&&+k<=unlocked)startGame(+k-1);});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function setMouse(e){const r=canvas.getBoundingClientRect();
+ mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;}
+canvas.addEventListener('mousemove',setMouse);
+canvas.addEventListener('mousedown',e=>{setMouse(e);audio();
+ const b=buttons.find(b=>mouse.x>=b.x&&mouse.x<=b.x+b.w&&mouse.y>=b.y&&mouse.y<=b.y+b.h);
+ if(b){b.action();return;}
+ if(state==='playing')throwPebble();});
+
+/* ---------------- Screenshot staging (?shot=1..4) ----------------
+   Real rendered states, staged so captures show the systems:
+   1 title · 2 grass + suspicion · 3 camera + pebble · 4 alert + portal */
+function stageShot(n){
+ if(n===1){loadLevel(0);state='title';}
+ if(n===2){startGame(0);const p=tileCenter(6,5);player.x=p.x;player.y=p.y;player.sneak=true;
+  guards[0].x=tileCenter(15,5).x;guards[0].y=tileCenter(15,5).y;guards[0].angle=Math.PI;guards[0].detect=.55;
+  bannerT=0;mouse.x=tileCenter(11,7).x;mouse.y=tileCenter(11,7).y;}
+ if(n===3){startGame(1);const p=tileCenter(11,5);player.x=p.x;player.y=p.y;
+  pebbles.push({x:p.x+70,y:p.y-45,sx:p.x,sy:p.y,tx:tileCenter(15,7).x,ty:tileCenter(15,7).y,t:.55});
+  ripples.push({x:tileCenter(15,7).x,y:tileCenter(15,7).y,t:.7,r:150});
+  guards[0].detect=.35;bannerT=0;mouse.x=tileCenter(15,7).x;mouse.y=tileCenter(15,7).y;}
+ if(n===4){startGame(2);shards.forEach(s=>s.got=true);
+  const p=tileCenter(23,10);player.x=p.x;player.y=p.y;player.moving=true;player.noise=76;
+  guards[1].x=tileCenter(24,7).x;guards[1].y=tileCenter(24,7).y;guards[1].angle=Math.PI/2;
+  guards[1].state='chase';guards[1].detect=1;alertTimer=5;alarms=1;bannerT=0;
+  mouse.x=tileCenter(26,10).x;mouse.y=tileCenter(26,10).y;}
+}
+loadLevel(0);state='title';
+const shot=+new URLSearchParams(location.search).get('shot');
+if(shot>=1&&shot<=4)stageShot(shot);
+window.__starveil={get state(){return state},startGame,loadLevel,LEVELS};
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
