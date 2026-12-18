@@ -29,7 +29,7 @@ done
 | `shot1.png` | Title over Level 1, guards patrolling behind | Title, level select, lantern vision cones, stargrass, shard, portal |
 | `shot2.png` | Level 1, sneaking in stargrass, guard suspicious | "hidden" state, detection ring + `?`, cone clipped by walls, pebble aim line |
 | `shot3.png` | Level 2, pebble mid-flight | Sweeping camera cone, pebble arc + landing ripple, moonshadow tiles |
-| `shot4.png` | Level 3, alarm chase, portal open | Red chase cone + `!`, noise ring, all shards collected, open moon portal |
+| `shot4.png` | Level 4 Treasury, alarm chase, portal open | Red chase cone + `!`, noise ring, 5 guards, all shards collected, open moon portal |
 
 > Note: PNGs were not generated in the build sandbox (its bundled Chromium
 > refuses to start without a WebGL domain policy). Capture them with the

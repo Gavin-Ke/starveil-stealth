@@ -35,7 +35,7 @@ const hash=(x,y)=>{let n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floo
    # crystal wall   , stargrass (hide)   ~ moonshadow (dim)
    P start          * star shard         E moon portal      */
 const LEVELS=[
-{name:'Level 1 · The Observatory Garden',sub:'Learn the lanterns. Grass is your friend.',
+{name:'Level 1 · The Observatory Garden',sub:'Learn the lanterns. Grass is your friend.',theme:['#171a3d','#141736','#4b4f96'],
  pebbles:3,
  map:[
 '##############################',
@@ -57,7 +57,7 @@ const LEVELS=[
   {path:[[17,2],[25,2],[25,6],[16,6]],speed:64},
   {path:[[8,10],[16,10],[16,13],[8,13]],speed:58}],
  cameras:[]},
-{name:'Level 2 · The Clockwork Cloister',sub:'Cameras sweep. Pebbles lie beautifully.',
+{name:'Level 2 · The Clockwork Cloister',sub:'Cameras sweep. Pebbles lie beautifully.',theme:['#1b1838','#161233','#5a4a8a'],
  pebbles:4,
  map:[
 '##############################',
@@ -81,7 +81,7 @@ const LEVELS=[
   {path:[[8,9],[12,9],[12,12],[8,12]],speed:62}],
  cameras:[{x:19,y:1,base:Math.PI/2,sweep:.75,speed:.55},
           {x:2,y:7,base:0,sweep:.8,speed:.7}]},
-{name:'Level 3 · The Starvault',sub:'Three shards. Three lanterns. No mistakes worth making.',
+{name:'Level 3 · The Starvault',sub:'Three shards. Three lanterns. No mistakes worth making.',theme:['#121a3a','#0f1530','#3d5a96'],
  pebbles:5,
  map:[
 '##############################',
@@ -106,7 +106,35 @@ const LEVELS=[
   {path:[[19,8],[21,8],[21,11],[19,11]],speed:76}],
  cameras:[{x:15,y:7,base:-Math.PI/2,sweep:.9,speed:.8},
           {x:28,y:4,base:Math.PI,sweep:.65,speed:.6},
-          {x:1,y:7,base:0,sweep:.7,speed:.9}]}
+          {x:1,y:7,base:0,sweep:.7,speed:.9}]},
+{name:'Level 4 · The Moonlit Treasury',sub:'Every lantern knows your name. Leave no echo.',theme:['#1d1433','#170f2a','#6a4a7a'],
+ pebbles:6,
+ map:[
+'##############################',
+'#P...,,....#......*....#..*..#',
+'#....,,....#...........#.....#',
+'#..######..###..#####..###...#',
+'#......#.......#.....#.......#',
+'#,~~~~.#..,,...#..,,.#..~~~~,#',
+'#,~~~~.#..,,...#..,,.#..~~~~,#',
+'#......###..#####..###.......#',
+'#..####.....#.........####...#',
+'#..#....,,..#...#..,,....#...#',
+'#..#..*.,,..#...#..,,....#E..#',
+'#..####.....#####.....####...#',
+'#......#..........#..........#',
+'#..,,..#....,,....#....,,....#',
+'##############################'],
+ guards:[
+  {path:[[13,2],[20,2]],speed:84},
+  {path:[[24,7],[27,7],[27,12],[22,12]],speed:88},
+  {path:[[8,12],[11,12],[11,9],[8,9]],speed:78},
+  {path:[[19,8],[21,8],[21,11],[19,11]],speed:82},
+  {path:[[3,7],[6,7],[6,12],[3,12]],speed:76}],
+ cameras:[{x:15,y:7,base:-Math.PI/2,sweep:.95,speed:.9},
+          {x:28,y:4,base:Math.PI,sweep:.7,speed:.7},
+          {x:1,y:7,base:0,sweep:.75,speed:1},
+          {x:15,y:1,base:Math.PI/2,sweep:.8,speed:.65}]}
 ];
 
 /* ---------------- State ---------------- */
@@ -120,15 +148,24 @@ let unlocked=1,best=0;
 try{unlocked=+localStorage.getItem('starveil-unlocked')||1;best=+localStorage.getItem('starveil-best')||0;}catch(e){}
 
 /* ---------------- Audio (synthesised, optional) ---------------- */
-let AC=null;
-function audio(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==='suspended')AC.resume();}
+let AC=null,ambientOn=false;
+function audio(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==='suspended')AC.resume();startAmbient();}
+function startAmbient(){ // soft moonlit pad: two detuned sines through a slow LFO gain
+ if(!AC||ambientOn)return;ambientOn=true;
+ const g=AC.createGain();g.gain.value=muted?0:.016;g.connect(AC.destination);
+ [196,294,392].forEach((f,i)=>{const o=AC.createOscillator(),og=AC.createGain();
+  o.type='sine';o.frequency.value=f;og.gain.value=i?0.35:0.6;o.connect(og).connect(g);o.start();});
+ const lfo=AC.createOscillator(),lg=AC.createGain();lfo.frequency.value=.07;lg.gain.value=.007;
+ lfo.connect(lg).connect(g.gain);lfo.start();window.__starveilAmbient=g;}
 function tone(f,d=.12,type='sine',g=.05,slide=0){if(muted||!AC)return;const t=AC.currentTime,o=AC.createOscillator(),v=AC.createGain();
  o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
  v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(AC.destination);o.start(t);o.stop(t+d);}
 const sfx={step:()=>tone(180+Math.random()*40,.05,'triangle',.012),pebble:()=>{tone(720,.08,'sine',.04,-350);setTimeout(()=>tone(1180,.1,'sine',.03),70);},
  shard:()=>{[880,1174,1568].forEach((f,i)=>setTimeout(()=>tone(f,.22,'sine',.045),i*80));},
  alarm:()=>{tone(392,.28,'sawtooth',.05,220);setTimeout(()=>tone(392,.28,'sawtooth',.045,220),180);},
- caught:()=>tone(220,.6,'sawtooth',.06,-140),win:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.35,'triangle',.05),i*120));}};
+ caught:()=>tone(220,.6,'sawtooth',.06,-140),win:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.35,'triangle',.05),i*120));},
+ suspect:()=>tone(660,.14,'triangle',.035,180),portal:()=>{[784,988,1175].forEach((f,i)=>setTimeout(()=>tone(f,.4,'sine',.04),i*110));},
+ dash:()=>tone(420,.18,'triangle',.028,320),empty:()=>tone(240,.09,'square',.02)};
 
 /* ---------------- Grid / pathfinding ---------------- */
 const key=(x,y)=>x+','+y;
@@ -167,7 +204,7 @@ function loadLevel(i){
  player={x:start.x,y:start.y,r:13,angle:0,face:1,moving:false,sneak:false,dash:0,dashCd:0,stepT:0,trail:[]};
  guards=level.guards.map(g=>{const p=tileCenter(g.path[0][0],g.path[0][1]);
   return{x:p.x,y:p.y,r:14,angle:0,path:g.path,wp:1,speed:g.speed,state:'patrol',detect:0,
-   route:[],target:null,wait:0,lookBase:0,repath:0,noiseCd:0,lastSeen:null,investigated:false};});
+   route:[],target:null,wait:0,lookBase:0,repath:0,noiseCd:0,lastSeen:null,investigated:false,susSting:false,callCd:0};});
  cameras=level.cameras.map(c=>({...tileCenter(c.x,c.y),base:c.base,sweep:c.sweep,speed:c.speed,angle:c.base,detect:0,cool:0,phase:Math.random()*TAU}));
  pebbleCount=level.pebbles;alarms=0;levelTime=0;alertTimer=0;shake=0;
  banner=level.name+' — '+level.sub;bannerT=3.4;
@@ -199,12 +236,18 @@ function guardInvestigate(g,target,urgent=false){
  if(g.state==='chase'&&!urgent)return;
  g.state='investigate';g.investigated=false;g.wait=0;guardGo(g,target);}
 function updateGuard(g,dt){
- g.noiseCd-=dt;g.repath-=dt;
- const see=canSee(g,196,1.18);
+ g.noiseCd-=dt;g.repath-=dt;g.callCd-=dt;
+ let see=canSee(g,196,1.18);
+ // Peripheral vision: close movement at the edge of the cone still registers, slowly.
+ if(see===0&&player.moving&&dist(g,player)<92&&lineOfSight(g,player))see=.22;
  if(see>0){g.detect=clamp(g.detect+see*dt,0,1);g.lastSeen={x:player.x,y:player.y};
-  if(g.detect>=1&&g.state!=='chase'){g.state='chase';g.wait=0;raiseAlarm(g.x,g.y-24,'spotted');guardGo(g,player);}
+  if(g.detect>.3&&!g.susSting){g.susSting=true;sfx.suspect();}
+  if(g.detect>=1&&g.state!=='chase'){g.state='chase';g.wait=0;raiseAlarm(g.x,g.y-24,'spotted');guardGo(g,player);
+   // A chasing guard shouts: nearby patrols converge on the last-seen spot.
+   guards.forEach(o=>{if(o!==g&&dist(o,g)<340)guardInvestigate(o,{x:player.x,y:player.y},true);});}
   else if(g.detect>.48&&g.state==='patrol')guardInvestigate(g,g.lastSeen);
- }else g.detect=clamp(g.detect-dt*(g.state==='chase'?.12:.38),0,1);
+ }else{g.detect=clamp(g.detect-dt*(g.state==='chase'?.12:.38),0,1);
+  if(g.detect<.12)g.susSting=false;}
 
  // Hearing: footsteps carry, walls muffle, grass and sneaking hush them.
  if(player.moving&&player.noise>0&&g.state!=='chase'&&g.noiseCd<=0){
@@ -218,7 +261,8 @@ function updateGuard(g,dt){
    if(g.lastSeen)guardGo(g,g.lastSeen);}}
  if(g.state==='investigate')speed=96;
 
- if(g.wait>0){g.wait-=dt;g.angle=g.lookBase+Math.sin(elapsed*1.7+g.x)*.75;
+ if(g.wait>0){g.wait-=dt;const sweep=g.state==='investigate'?1.15:.75;
+  g.angle=g.lookBase+Math.sin(elapsed*(g.state==='investigate'?2.2:1.7)+g.x)*sweep;
   if(g.wait<=0){if(g.state==='investigate'){g.state='return';
     let bi=0,bd=1e9;g.path.forEach((p,i)=>{const c=tileCenter(p[0],p[1]),d=dist(g,c);if(d<bd){bd=d;bi=i;}});
     g.wp=bi;guardGo(g,tileCenter(g.path[bi][0],g.path[bi][1]));}
@@ -248,7 +292,8 @@ function updateCamera(c,dt){
 
 /* ---------------- Update ---------------- */
 function throwPebble(){
- if(pebbleCount<=0||state!=='playing')return;
+ if(state!=='playing')return;
+ if(pebbleCount<=0){sfx.empty();floaters.push({x:player.x,y:player.y-30,text:'no pebbles left',t:1,color:'#ff8b98'});return;}
  const dx=mouse.x-player.x,dy=mouse.y-player.y,d=Math.hypot(dx,dy),max=275;
  const t={x:player.x+dx/d*Math.min(d,max),y:player.y+dy/d*Math.min(d,max)};
  if(solidPx(t.x,t.y))return;
@@ -267,7 +312,7 @@ function update(dt){
  const len=Math.hypot(dx,dy);player.moving=len>0;
  player.sneak=!!(keys.shift);
  player.dashCd-=dt;
- if((keys[' ']||keys.space)&&player.dashCd<=0&&player.moving){player.dash=.22;player.dashCd=1.15;tone(520,.16,'triangle',.03,260);}
+ if((keys[' ']||keys.space)&&player.dashCd<=0&&player.moving){player.dash=.22;player.dashCd=1.15;sfx.dash();}
  player.dash=Math.max(0,player.dash-dt);
  const kind=tileKind(player);
  const speed=player.dash>0?272:player.sneak?84:154;
@@ -287,14 +332,14 @@ function update(dt){
  guards.forEach(g=>updateGuard(g,dt));cameras.forEach(c=>updateCamera(c,dt));
  shards.forEach(s=>{if(!s.got&&dist(player,s)<28){s.got=true;sfx.shard();burst(s.x,s.y,'#ffd166',24);
   floaters.push({x:s.x,y:s.y-24,text:'STAR SHARD',t:1.4,color:'#ffd166'});
-  if(shards.every(x=>x.got)){banner='The moon portal is open — slip through!';bannerT=2.6;tone(1046,.4,'sine',.05);}}});
+  if(shards.every(x=>x.got)){banner='The moon portal is open — slip through!';bannerT=2.6;sfx.portal();}}});
  if(shards.every(s=>s.got)&&dist(player,exit)<31){
   const ghost=alarms===0?500:0,gained=1000+ghost+pebbleCount*40-Math.floor(levelTime)*2;
   score+=Math.max(250,gained);sfx.win();burst(exit.x,exit.y,'#ffe9a8',42);
-  unlocked=Math.max(unlocked,Math.min(3,levelIndex+2));
+  unlocked=Math.max(unlocked,Math.min(LEVELS.length,levelIndex+2));
   try{localStorage.setItem('starveil-unlocked',unlocked);
-      if(levelIndex===2&&score>best){best=score;localStorage.setItem('starveil-best',best);}}catch(e){}
-  state=levelIndex===2?'campaign':'complete';}
+      if(levelIndex===LEVELS.length-1&&score>best){best=score;localStorage.setItem('starveil-best',best);}}catch(e){}
+  state=levelIndex===LEVELS.length-1?'campaign':'complete';}
 }
 
 /* ---------------- Drawing ---------------- */
@@ -310,18 +355,20 @@ function cone(o,range,fov,color){
  ctx.fillStyle=gr;ctx.beginPath();ctx.moveTo(o.x,o.y);pts.forEach(p=>ctx.lineTo(p.x,p.y));ctx.closePath();ctx.fill();}
 function drawFloor(){
  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){const px=x*TILE,py=PLAY_Y+y*TILE,c=level.map[y][x];
-  ctx.fillStyle=(x+y)%2?'#171a3d':'#141736';ctx.fillRect(px,py,TILE,TILE);
+  ctx.fillStyle=(x+y)%2?level.theme[0]:level.theme[1];ctx.fillRect(px,py,TILE,TILE);
+  ctx.strokeStyle='rgba(140,155,255,.06)';ctx.strokeRect(px+.5,py+.5,TILE-1,TILE-1);
   if(hash(x,y)>.72){ctx.fillStyle=`rgba(210,220,255,${.12+hash(y,x)*.25})`;
    ctx.beginPath();ctx.arc(px+8+hash(x*3,y)*24,py+8+hash(x,y*3)*24,1.2,0,TAU);ctx.fill();}
   if(c===','){ctx.fillStyle='rgba(31,112,83,.55)';ctx.fillRect(px,py,TILE,TILE);
    ctx.strokeStyle='#69d2a0';ctx.lineWidth=1.6;
    for(let i=0;i<7;i++){const gx=px+5+hash(x*9+i,y)*30,gy=py+34-hash(x,y*9+i)*8;
-    ctx.beginPath();ctx.moveTo(gx,gy);ctx.quadraticCurveTo(gx+3,gy-11,gx+7,gy-15-hash(i,x)*7);ctx.stroke();}}
+    const sway=Math.sin(elapsed*2.2+x*1.3+y+i)*2.4;
+    ctx.beginPath();ctx.moveTo(gx,gy);ctx.quadraticCurveTo(gx+3+sway,gy-11,gx+7+sway*1.6,gy-15-hash(i,x)*7);ctx.stroke();}}
   if(c==='~'){ctx.fillStyle='rgba(38,55,120,.62)';ctx.fillRect(px,py,TILE,TILE);
    ctx.fillStyle='rgba(190,210,255,.5)';ctx.beginPath();ctx.arc(px+29,py+11,5,0,TAU);ctx.fill();
    ctx.fillStyle='#263778';ctx.beginPath();ctx.arc(px+32,py+9,4.4,0,TAU);ctx.fill();}}
  walls.forEach(({x,y})=>{const px=x*TILE,py=PLAY_Y+y*TILE;
-  const g=ctx.createLinearGradient(px,py,px,py+TILE);g.addColorStop(0,'#4b4f96');g.addColorStop(.55,'#2c2f68');g.addColorStop(1,'#1d1f4a');
+  const g=ctx.createLinearGradient(px,py,px,py+TILE);g.addColorStop(0,level.theme[2]);g.addColorStop(.55,'#2c2f68');g.addColorStop(1,'#1d1f4a');
   ctx.fillStyle=g;rr(px+1.5,py+1.5,TILE-3,TILE-3,7);ctx.fill();
   ctx.strokeStyle='rgba(170,180,255,.35)';ctx.lineWidth=1;ctx.stroke();
   ctx.fillStyle='rgba(255,255,255,.16)';rr(px+5,py+4,TILE-10,7,4);ctx.fill();
@@ -339,11 +386,30 @@ function drawPortalAndShards(){
  text(open?'✦':'🔒',0,1,15,open?'#fff3c4':'#aab');ctx.restore();
  if(open)text('PORTAL OPEN',exit.x,exit.y-38,12,'#ffd166','center','bold');
  shards.forEach(s=>{if(s.got)return;const bob=Math.sin(elapsed*2.6+s.phase)*4;
+  const halo=ctx.createRadialGradient(s.x,s.y+bob,2,s.x,s.y+bob,34);
+  halo.addColorStop(0,'rgba(255,209,102,.35)');halo.addColorStop(1,'rgba(255,209,102,0)');
+  ctx.fillStyle=halo;ctx.beginPath();ctx.arc(s.x,s.y+bob,34,0,TAU);ctx.fill();
   ctx.save();ctx.translate(s.x,s.y+bob);ctx.rotate(Math.sin(elapsed*2+s.phase)*.25);
   ctx.shadowColor='#ffd166';ctx.shadowBlur=18;ctx.fillStyle='#ffd166';
   ctx.beginPath();ctx.moveTo(0,-15);ctx.lineTo(9,0);ctx.lineTo(0,15);ctx.lineTo(-9,0);ctx.closePath();ctx.fill();
   ctx.fillStyle='#fff3c4';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(5,0);ctx.lineTo(0,9);ctx.lineTo(-5,0);ctx.closePath();ctx.fill();
   ctx.restore();});}
+function drawPatrolRoutes(){ // learnable patrols are drawn as faint dotted loops
+ guards.forEach(g=>{if(g.state!=='patrol'&&g.state!=='return')return;
+  ctx.strokeStyle='rgba(255,214,120,.20)';ctx.lineWidth=2;ctx.setLineDash([3,9]);
+  ctx.beginPath();g.path.forEach((p,i)=>{const c=tileCenter(p[0],p[1]);
+   i?ctx.lineTo(c.x,c.y):ctx.moveTo(c.x,c.y);});ctx.closePath();ctx.stroke();ctx.setLineDash([]);
+  g.path.forEach(p=>{const c=tileCenter(p[0],p[1]);ctx.fillStyle='rgba(255,214,120,.35)';
+   ctx.beginPath();ctx.arc(c.x,c.y,3,0,TAU);ctx.fill();});});}
+function drawObjectiveArrow(){ // gentle guide to nearest shard, then the portal
+ if(state!=='playing')return;
+ const left=shards.filter(s=>!s.got);
+ const target=left.length?left.reduce((a,b)=>dist(player,a)<dist(player,b)?a:b):exit;
+ const a=Math.atan2(target.y-player.y,target.x-player.x),r=34+Math.sin(elapsed*3)*3;
+ ctx.save();ctx.translate(player.x+Math.cos(a)*r,player.y+Math.sin(a)*r);ctx.rotate(a);
+ ctx.fillStyle=left.length?'rgba(255,209,102,.85)':'rgba(139,233,253,.9)';
+ ctx.beginPath();ctx.moveTo(8,0);ctx.lineTo(-5,-5);ctx.lineTo(-2,0);ctx.lineTo(-5,5);ctx.closePath();ctx.fill();
+ ctx.restore();}
 function drawGuard(g){
  const alert=g.state==='chase',sus=g.state==='investigate'||g.detect>.18;
  cone(g,196,1.18,alert?'rgba(255,80,95,A)':sus?'rgba(255,170,70,A)':'rgba(255,214,120,A)');
@@ -435,8 +501,9 @@ function drawMenus(){
   text('Steal the star shards. Learn the lantern patrols. Vanish through the moon portal.',W/2,202,19,'#dfe5ff','center');
   text('Grass hides you · shadow dims you · footsteps betray you · pebbles lie for you',W/2,234,16,'#8be9fd','center');
   button('▶  Begin the heist',470,278,260,54,()=>startGame(0),true);
-  for(let i=0;i<3;i++){const can=i<unlocked;
-   button(can?`Level ${i+1}`:`🔒 Level ${i+1}`,405+i*140,352,120,42,()=>{if(can)startGame(i);});}
+  for(let i=0;i<LEVELS.length;i++){const can=i<unlocked;
+   button(can?`Level ${i+1}`:`🔒 Level ${i+1}`,335+i*140,352,120,42,()=>{if(can)startGame(i);});}
+  text('4 vaults · 5 guards and 4 cameras await in the Treasury',W/2,418,14,'#ffd166','center','bold');
   text('WASD move · Shift sneak · Space dash · Click: throw a pebble',W/2,438,16,'#b8c7ff','center');
   text('A guard who touches you ends the night. Alarms cost your Ghost bonus.',W/2,468,15,'#9aa7e8','center');
   if(best)text('Best campaign score: '+best,W/2,502,15,'#ffd166','center','bold');}
@@ -451,17 +518,17 @@ function drawMenus(){
    'Score so far: '+score]);
   button('Next level ▶',470,392,260,54,()=>startGame(levelIndex+1),true);}
  if(state==='campaign'){const rank=totalAlarms===0?'S · Ghost of the Starvault':totalAlarms<=3?'A · Moonlit thief':'B · Lucky shadow';
-  panel('The Starvault is empty ✦',['All three shards are yours.',rank,
+  panel('The Treasury is empty ✦',['Every shard is yours. The moon keeps your secret.',rank,
    `Total time ${Math.floor(totalTime)}s · Alarms ${totalAlarms} · Score ${score}`]);
   button('↻ Play again',470,392,260,54,()=>startGame(0),true);}
 }
 function draw(){
  ctx.clearRect(0,0,W,H);ctx.save();
  if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
- drawFloor();drawPortalAndShards();
+ drawFloor();drawPatrolRoutes();drawPortalAndShards();
  ripples.forEach(r=>{ctx.strokeStyle=`rgba(184,199,255,${r.t*.7})`;ctx.lineWidth=2;
   ctx.beginPath();ctx.arc(r.x,r.y,r.r*(1-r.t/.9),0,TAU);ctx.stroke();});
- cameras.forEach(drawCamera);guards.forEach(drawGuard);drawPlayer();
+ cameras.forEach(drawCamera);guards.forEach(drawGuard);drawPlayer();drawObjectiveArrow();
  pebbles.forEach(p=>{ctx.fillStyle='#dfe5ff';ctx.beginPath();ctx.arc(p.x,p.y,5,0,TAU);ctx.fill();
   ctx.strokeStyle='rgba(255,209,102,.8)';ctx.beginPath();ctx.arc(p.tx,p.ty,9,0,TAU);ctx.stroke();});
  particles.forEach(p=>{ctx.globalAlpha=clamp(p.t,0,1);ctx.fillStyle=p.color;
@@ -483,13 +550,13 @@ function frame(ts){const dt=Math.min(.033,(ts-lastTs)/1000||.016);lastTs=ts;upda
 /* ---------------- Input ---------------- */
 addEventListener('keydown',e=>{const k=e.key.toLowerCase();keys[k]=true;audio();
  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
- if(k==='m')muted=!muted;
+ if(k==='m'){muted=!muted;if(window.__starveilAmbient)window.__starveilAmbient.gain.value=muted?0:.016;}
  if(k==='p'||k==='escape'){if(state==='playing')state='paused';else if(state==='paused')state='playing';}
  if(k==='r'&&(state==='playing'||state==='caught'||state==='paused'))startGame(levelIndex);
  if((k==='enter'||k===' ')&&state==='title')startGame(0);
  else if(k==='enter'&&state==='complete')startGame(levelIndex+1);
  else if(k==='enter'&&state==='campaign')startGame(0);
- if(state==='title'&&['1','2','3'].includes(k)&&+k<=unlocked)startGame(+k-1);});
+ if(state==='title'&&['1','2','3','4'].includes(k)&&+k<=unlocked)startGame(+k-1);});
 addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
 function setMouse(e){const r=canvas.getBoundingClientRect();
  mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;}
@@ -506,12 +573,16 @@ function stageShot(n){
  if(n===1){loadLevel(0);state='title';}
  if(n===2){startGame(0);const p=tileCenter(6,5);player.x=p.x;player.y=p.y;player.sneak=true;
   guards[0].x=tileCenter(15,5).x;guards[0].y=tileCenter(15,5).y;guards[0].angle=Math.PI;guards[0].detect=.55;
+  guards[0].state='investigate';burst(p.x,p.y,'#69d2a0',14);
+  floaters.push({x:p.x,y:p.y-44,text:'hidden in stargrass',t:2,color:'#8ff0bd'});
   bannerT=0;mouse.x=tileCenter(11,7).x;mouse.y=tileCenter(11,7).y;}
  if(n===3){startGame(1);const p=tileCenter(11,5);player.x=p.x;player.y=p.y;
   pebbles.push({x:p.x+70,y:p.y-45,sx:p.x,sy:p.y,tx:tileCenter(15,7).x,ty:tileCenter(15,7).y,t:.55});
   ripples.push({x:tileCenter(15,7).x,y:tileCenter(15,7).y,t:.7,r:150});
   guards[0].detect=.35;bannerT=0;mouse.x=tileCenter(15,7).x;mouse.y=tileCenter(15,7).y;}
- if(n===4){startGame(2);shards.forEach(s=>s.got=true);
+ if(n===4){startGame(3);shards.forEach(s=>s.got=true);
+  burst(exit.x,exit.y,'#ffe9a8',30);
+  floaters.push({x:exit.x,y:exit.y-52,text:'PORTAL OPEN',t:2,color:'#ffd166'});
   const p=tileCenter(23,10);player.x=p.x;player.y=p.y;player.moving=true;player.noise=76;
   guards[1].x=tileCenter(24,7).x;guards[1].y=tileCenter(24,7).y;guards[1].angle=Math.PI/2;
   guards[1].state='chase';guards[1].detect=1;alertTimer=5;alarms=1;bannerT=0;

@@ -28,10 +28,15 @@ portal** before a guard lays a hand on you.
 
 - **Vision cones** — guards and (from level 2) sweeping cameras project
   lantern cones clipped by walls. A detection ring fills above whoever is
-  noticing you; the HUD eye shows your worst exposure.
+  noticing you; the HUD eye shows your worst exposure. Close movement at
+  the edge of a cone still registers through **peripheral vision**.
 - **Suspicion → investigation → chase** — partial detection or a noise
-  sends a guard to look; full detection raises an **alarm** and starts a
-  chase. Break line of sight and hide to let it cool down.
+  sends a guard to look (with a wide search sweep on arrival); full
+  detection raises an **alarm**, starts a chase, and the chasing guard
+  **shouts nearby patrols over** to your last-seen spot. Break line of
+  sight and hide to let it cool down.
+- **Readable patrols** — dotted lantern routes show each patrol loop, and
+  a small guide arrow points to the nearest shard, then the portal.
 - **Footstep noise** — walking shows a dashed noise ring; guards hear
   inside it (walls muffle). Sneaking is silent, dashing is loud.
 - **Stargrass** (green) hides you: shorter sight range, slower detection,
@@ -47,6 +52,8 @@ portal** before a guard lays a hand on you.
 1. **The Observatory Garden** — 2 guards, 2 shards. Learn the lanterns.
 2. **The Clockwork Cloister** — 3 guards, 2 sweeping cameras, 2 shards.
 3. **The Starvault** — 4 guards, 3 cameras, 3 shards. No mistakes worth making.
+4. **The Moonlit Treasury** — 5 faster guards, 4 cameras, 3 shards, 6 pebbles.
+   Every lantern knows your name.
 
 Guard patrols are fixed, learnable loops with pauses to look around;
 guards pathfind (BFS) when investigating, chasing, or returning to patrol.
@@ -54,16 +61,12 @@ guards pathfind (BFS) when investigating, chasing, or returning to patrol.
 ## Tech notes
 
 - Single file: `game/index.html` (inline CSS/JS, canvas rendering,
-  synthesised WebAudio sound effects, deterministic starfield).
+  synthesised WebAudio sound effects plus a soft ambient moonlit pad,
+  per-level colour themes, swaying stargrass, deterministic starfield).
 - Logical resolution 1200×720, scales to the window; keyboard + mouse.
 - Screenshot staging for captures: append `?shot=1` … `?shot=4`
-  (see `SCREENSHOTS.md`).
+  (see `screenshots/README.md`).
 
 ## License
 
 MIT — see `LICENSE`. All art, names, levels and code are original.
-
-
-## make.fun entry
-
-This repository uses the make.fun program/v1 kit. `main.ts` copies `game/` and `screenshots/` and writes `dossier.json`; `vendor/makefun-game.ts` is the kit's unchanged vendored library. Run `MAKEFUN_OUTPUT_DIR=out node main.ts` to build the submission output.
